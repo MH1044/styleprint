@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { chatCompletion } from "../src/ai/client.js";
-import { resolveCredentials, NoCredentialsError, writeCredentialFile } from "../src/ai/index.js";
+import { resolveCredentials, NoCredentialsError, setChoice, writeCredentialFile } from "../src/ai/index.js";
 
 const ORIGINAL_ENV = { ...process.env };
 
@@ -74,6 +74,11 @@ describe("resolveCredentials", () => {
     tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "styleprint-test-"));
     process.env.STYLEPRINT_HOME = tmpHome;
     delete process.env.PUBLIK_API_KEY;
+    delete process.env.PUBLIK_API_BASE_URL;
+    delete process.env.PUBLIK_ORIGIN;
+    process.env.LOCALAPPDATA = tmpHome;
+    process.env.XDG_CONFIG_HOME = tmpHome;
+    process.env.HOME = tmpHome;
   });
 
   afterEach(() => {
@@ -98,6 +103,13 @@ describe("resolveCredentials", () => {
     expect(creds.source).toBe("own-key");
     expect(creds.apiKey).toBe("sk-own-key");
     expect(creds.baseURL).toBe("https://my-own-server.example/v1");
+  });
+
+  it("uses the publik account when the user chose it over a saved key", () => {
+    writeCredentialFile({ installKey: "pk_install_abc", userKey: "sk-own-key" });
+    expect(resolveCredentials().source).toBe("own-key");
+    setChoice("publik");
+    expect(resolveCredentials()).toMatchObject({ source: "install-file", apiKey: "pk_install_abc" });
   });
 
   it("falls back to the per-install credential file when no env key is set", () => {

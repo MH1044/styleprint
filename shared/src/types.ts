@@ -211,12 +211,23 @@ export interface EmbeddingResult {
   source: "publik" | "tfidf";
 }
 
+/** What a 402 from an AI call says, as the app passes it on and shows it. */
+export interface PaymentDetails {
+  /** Whose key ran out: the publik account's, or the user's own. */
+  source: "publik" | "own-key";
+  /** Why the app may need credit, and what the credit powers, when publik sends the listing's reason. */
+  why: string | null;
+  features: string[];
+}
+
 export class PublikPaymentError extends Error {
   topUpUrl: string | null;
-  constructor(message: string, topUpUrl: string | null) {
+  details: PaymentDetails;
+  constructor(message: string, topUpUrl: string | null, details: Partial<PaymentDetails> = {}) {
     super(message);
     this.name = "PublikPaymentError";
     this.topUpUrl = topUpUrl;
+    this.details = { source: "publik", why: null, features: [], ...details };
   }
 }
 

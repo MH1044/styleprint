@@ -28,7 +28,7 @@ const PLACES = [
   { file: "web/package.json", pattern: /("@styleprint\/shared":\s*")([^"]+)(")/ },
   { file: "src-tauri/tauri.conf.json", pattern: /("version":\s*")([^"]+)(")/ },
   { file: "src-tauri/Cargo.toml", pattern: /(\[package\][^[]*?\nversion\s*=\s*")([^"]+)(")/ },
-  { file: "server/src/ai/client.ts", pattern: /(export const APP_VERSION = ")([^"]+)(")/ },
+  { file: "server/src/ai/publik.ts", pattern: /(export const APP_VERSION = ")([^"]+)(")/ },
 ];
 
 const mismatches = [];

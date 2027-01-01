@@ -19,6 +19,7 @@ import { runPipeline } from "../pipeline/run.js";
 import { chatCompletion } from "../ai/client.js";
 import { computeStyleProfile, voiceMatchScore } from "../fingerprint/index.js";
 import type { ModelTier } from "@styleprint/shared";
+import { sendAiError } from "./gate.js";
 
 export const documentsRouter = Router();
 
@@ -105,7 +106,7 @@ documentsRouter.post("/:id/rewrite", async (req, res) => {
 
     res.json(result);
   } catch (err) {
-    res.status(502).json({ error: { message: err instanceof Error ? err.message : "rewrite failed" } });
+    sendAiError(res, err, "rewrite failed");
   }
 });
 
@@ -142,7 +143,7 @@ documentsRouter.post("/:id/selection-rewrite", async (req, res) => {
     });
     res.json({ text: result.text, chargeMicros: result.usage.chargeMicros ?? 0 });
   } catch (err) {
-    res.status(502).json({ error: { message: err instanceof Error ? err.message : "selection rewrite failed" } });
+    sendAiError(res, err, "selection rewrite failed");
   }
 });
 

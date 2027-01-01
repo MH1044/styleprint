@@ -19,6 +19,7 @@ import { computeStyleProfile, voiceMatchScore } from "../fingerprint/index.js";
 import type { DecisionAction, ParagraphRecord, Provenance } from "@styleprint/shared";
 import { effectiveTargets, learnFromDecision, learningStatus, refreshStyleCardIfDue } from "../learning/index.js";
 import { ensureEditorDoc, saveVersion, syncWizardChange } from "../document/service.js";
+import { sendAiError } from "./gate.js";
 
 export const wizardRouter = Router();
 
@@ -190,7 +191,7 @@ wizardRouter.post("/:documentId/paragraphs/:paragraphId/retry", async (req, res)
 
     res.json({ ok: true, final: finalText, confidence: pass2.tail.confidence, chargeMicros: pass2.usage.chargeMicros });
   } catch (err) {
-    res.status(502).json({ error: { message: err instanceof Error ? err.message : "retry failed" } });
+    sendAiError(res, err, "retry failed");
   }
 });
 

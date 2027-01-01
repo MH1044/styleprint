@@ -16,7 +16,7 @@ The product succeeds if a reader who knows the user cannot tell which paragraphs
 
 - Match the user's voice: sentence length rhythm, vocabulary, punctuation habits, favourite openers, paragraph length, formality.
 - Keep the draft's meaning, facts, names, numbers and citations intact. Rewriting never invents.
-- Zero accounts, zero developer servers. Style data stays on the user's machine; only the text being rewritten leaves it, to publik.
+- ~~Zero accounts~~ **one account, publik's, since 0.1.3 (DECISIONS.md #64)**; zero developer servers. Style data stays on the user's machine; the text an AI call needs leaves it, to publik.
 - Every automated change is reviewable. The wizard shows what was changed and why.
 - Cost transparency: show the publik charge after every run and the balance remaining.
 
@@ -34,7 +34,7 @@ The product succeeds if a reader who knows the user cannot tell which paragraphs
 | Style models | Trained locally, owned by the user, stored in the user's data folder |
 | AI cost | User pays publik per use; the app ships a public `publik-app-token.txt` that mints capped per-install keys |
 | Developer revenue | [publik](https://publikhq.com/pricing) splits the margin on each use: half to publik, half to the app developer |
-| Own-key path | Always available: user can paste any OpenAI-compatible key and base URL instead (required by publik's listing rules) |
+| Own-key path | Always available once signed in: user can paste any OpenAI-compatible key and base URL instead (required by publik's listing rules) |
 
 ## publik API: what it is and how the user pays
 
@@ -46,7 +46,9 @@ publik is not a humaniser API. It is a metered LLM gateway that any OpenAI- or A
 | --- | --- |
 | `POST /chat/completions` | Both rewrite passes, the confidence tagging pass, style-card generation (streaming on) |
 | `POST /embeddings` | Embedding the user's corpus sentences for nearest-neighbour retrieval (provider price, no markup) |
-| `GET /wallet` | Balance, weekly budget, reset time, shown in the app footer |
+| `GET /wallet` | Whether this computer is signed in (the app opens only then), and the share of the plan or credit left, shown in the header |
+| `POST /telemetry` | Usage counting after the sign-in: `app_opened`, then `active_session` every 30 minutes |
+| `POST /api/report` | Report a Bug |
 | `POST /installs` | First launch: mints the per-install `pk_` key from the public `pat_` app token |
 
 **Model tiers** (ask for a tier, never a vendor name; publik swaps the backing model without breaking the app)
@@ -59,7 +61,7 @@ publik is not a humaniser API. It is a metered LLM gateway that any OpenAI- or A
 
 **How the user pays.** A fresh install starts at $0.00; linking the computer to a publik account gives $0.05 of free use once. After that: Basic ($8/mo), Pro ($20/mo) or one-off packs ($20/$50/$100) that never expire. One balance works across every publik app. A typical use is about 1,500 words in, 375 out. A full run on a 1,000-word draft costs roughly 3–6 balanced calls, so about $0.03–$0.06.
 
-**What every response tells us.** `x-publik-*` headers carry the model that served the call, the charge, the balance after, this week's usage and budget, and the reset time. We surface these in the UI after every run. An empty balance returns `402` with `error.message` and `error.top_up_url`; the app shows exactly those and nothing else, and keeps the own-key path usable.
+**What every response tells us.** `x-publik-*` headers carry the model that served the call, the charge, the balance after, this week's usage and budget, and the reset time. We surface these in the UI after every run. An empty balance returns `402`; the app shows `error.message`, and `error.why` and `error.features` above it when they are there, and offers **Get a plan** (publik's page, inside the app) and **Use my own key**. What is left is shown as a share, never as an amount of money.
 
 **Privacy on the publik side.** Requests go through publik's servers to a shared model account; publik states it does not train on them and stores no request bodies beyond a 24-hour idempotency fingerprint. The model provider's abuse-monitoring retention still applies. Users who want zero third parties use their own key or a local OpenAI-compatible server (Ollama, LM Studio).
 
@@ -244,7 +246,7 @@ voicebox/
 Add publik API to my app (publik slug: voicebox): ask for a tier slug (publik-fast/balanced/smart), pick the cheapest one the task needs, and write the publik log line. Fetch https://publikhq.com/skills/api.md with curl and follow it step by step.
 ```
 
-The client-selection order the module enforces: user's own key → `PUBLIK_API_KEY` env → per-install credential file → first-launch provisioning via `POST /installs` → ask for own key if declined.
+The client-selection order the module enforces: user's own key, unless they chose their publik account → `PUBLIK_API_KEY` env → this computer's publik key, provisioned at the first start via `POST /installs` and linked to an account by Sign in with publik before the app opens.
 
 ## First build plan
 
@@ -277,7 +279,7 @@ The first build trades the Tauri shell and the LoRA sidecar for pieces that can 
 10. publik wiring: `publik.ts` module, client order, first-run card, 402 card, `AGENTS.md` block, `README.md` with the token-mint step. Gate: if `PUBLIK_API_KEY` is set, one real `publik-fast` call prints its charge header; otherwise the mock gate from step 5.
 11. Final: `README.md` (install, run, mock mode, own key, publik), `LICENSE` (AGPL-3.0), `prompts/*.md` with version headers, `npm run check` running every gate in sequence.
 
-**Definition of done.** `git clone` → `npm install` → `VOICEBOX_MOCK=1 npm run dev` → a new user can drop in three markdown files, paste a draft, finish the wizard, edit, and download a `.docx` and a PDF, with no key and no network. `npm run check` is green.
+**Definition of done.** `git clone` → `npm install` → `VOICEBOX_MOCK=1 npm run dev` → a new user can drop in three markdown files, paste a draft, finish the wizard, edit, and download a `.docx` and a PDF, with no key and no network. `npm run check` is green. **Since 0.1.3 the command is `npm run dev:mock`, which adds a stand-in for publik to sign in to.**
 
 ## Master prompts
 
@@ -352,9 +354,9 @@ The app is positioned as a voice tool for people who use AI to draft their own w
 **Data**
 
 - Corpus, profiles, documents and decisions live only in `~/.voicebox/` (SQLite, mode 0600). One “Delete everything” button wipes it.
-- Per call, only the paragraph being rewritten, its two neighbours, the style card and 6–8 retrieved snippets go to publik. The full corpus is never sent. The exact payload of the last call is viewable in Settings → Last request.
+- Per rewrite call, only the paragraph being rewritten, its two neighbours, the style card and 6–8 retrieved snippets go to publik. Building a profile sends up to 20 paragraphs for the style card and each corpus paragraph once to `/embeddings` (stage 2, layer 2). The exact payload of the last call is viewable in Settings → Last request.
 - Keys are stored in the OS keychain through Tauri, never logged, never in argv. A `pk_` key never enters the repo.
-- No telemetry. Crash reports are opt-in and contain no text.
+- ~~No telemetry.~~ **Since 0.1.3:** the app tells publik when it is opened and, every 30 minutes, that it is in use, with nothing about the user's writing; `DO_NOT_TRACK` or `PUBLIK_TELEMETRY=0` turns that off. Bug reports are sent only by the user, from a page that shows everything that goes with them.
 
 **Acceptable use, shown once at first run and in the README**
 

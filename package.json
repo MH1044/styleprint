@@ -1,7 +1,7 @@
 {
   "name": "styleprint",
   "private": true,
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "AI Humaniser: rewrite AI drafts in the user's own voice, locally profiled, billed per use through publik.",
   "license": "AGPL-3.0-only",
   "engines": {
@@ -14,6 +14,7 @@
   ],
   "scripts": {
     "dev": "concurrently -n server,web -c blue,green \"npm run dev -w server\" \"npm run dev -w web\"",
+    "dev:mock": "node scripts/dev-mock.mjs",
     "build": "npm run build -w shared && npm run build -w server && npm run build -w web",
     "test:db": "npm run test:db -w server",
     "test:ingest": "npm run test:ingest -w server",

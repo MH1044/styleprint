@@ -46,13 +46,44 @@ export function instanceId(): string | null {
 export function isMockMode(): boolean {
   return process.env.STYLEPRINT_MOCK === "1";
 }
-export function publikApiBaseUrl(): string {
-  return process.env.PUBLIK_API_BASE_URL ?? "https://publikhq.com/api/v1";
+/**
+ * Where publik is. PUBLIK_ORIGIN exists for the tests, which run against a stand-in on this
+ * computer (scripts/fake-publik.mjs); any other address is ignored.
+ */
+export function publikOrigin(): string {
+  return localPublikOrigin() ?? "https://publikhq.com";
+}
+function localPublikOrigin(): string | null {
+  const value = process.env.PUBLIK_ORIGIN;
+  return value && /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(value) ? value : null;
+}
+/**
+ * publik's own folder, shared by every publik app: ~/Library/Application Support/publik,
+ * %LOCALAPPDATA%\publik or ~/.config/publik. With a stand-in for publik it is a folder of the
+ * data folder instead, so a test can never touch the real key of this computer.
+ */
+export function publikDir(): string {
+  if (localPublikOrigin()) return path.join(styleprintHome(), "publik-test");
+  const base =
+    process.platform === "darwin"
+      ? path.join(os.homedir(), "Library", "Application Support")
+      : process.platform === "win32"
+        ? process.env.LOCALAPPDATA ?? path.join(os.homedir(), "AppData", "Local")
+        : process.env.XDG_CONFIG_HOME ?? path.join(os.homedir(), ".config");
+  return path.join(base, "publik");
+}
+/** Overrides the address of the AI calls made with a publik key. Signing in never uses it. */
+export function publikApiBaseUrl(): string | null {
+  return process.env.PUBLIK_API_BASE_URL || null;
 }
 export function publikApiKey(): string | null {
-  return process.env.PUBLIK_API_KEY ?? null;
+  return process.env.PUBLIK_API_KEY || null;
 }
-/** Overrides reading publik-app-token.txt off disk, per the publik.ts reference. */
+/** Overrides reading publik-app-token.txt off disk. */
 export function publikAppTokenEnv(): string | null {
   return process.env.PUBLIK_APP_TOKEN?.trim() || null;
+}
+/** Set by the desktop shell: it shows publik's pages in a window of its own (see shell.ts). */
+export function hasDesktopShell(): boolean {
+  return process.env.STYLEPRINT_SHELL === "1";
 }

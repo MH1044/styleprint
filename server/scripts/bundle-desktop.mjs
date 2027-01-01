@@ -13,6 +13,14 @@ const SERVER_ROOT = path.resolve(__dirname, "..");
 const REPO_ROOT = path.resolve(SERVER_ROOT, "..");
 const OUT_DIR = path.join(REPO_ROOT, "src-tauri", "resources", "server");
 
+// Without the token an installed app could never sign in, so a build without it must not exist.
+const TOKEN_FILE = path.join(REPO_ROOT, "publik-app-token.txt");
+const token = fs.existsSync(TOKEN_FILE) ? fs.readFileSync(TOKEN_FILE, "utf8").trim() : "";
+if (!/^pat_[A-Za-z0-9_-]{16,}$/.test(token) || /stand_in|placeholder|example/i.test(token)) {
+  console.error("publik-app-token.txt at the repo root must hold Styleprint's publik app token (pat_...): without it nobody can sign in.");
+  process.exit(1);
+}
+
 fs.rmSync(OUT_DIR, { recursive: true, force: true });
 fs.mkdirSync(OUT_DIR, { recursive: true });
 
@@ -56,15 +64,15 @@ for (const dep of ["bindings", "file-uri-to-path"]) {
 }
 
 // Copy the public app token and prompts/ so the packaged app can still read
-// them from next to the bundle, per the resolvers in wallet.ts / prompts.ts.
-fs.copyFileSync(path.join(REPO_ROOT, "publik-app-token.txt"), path.join(OUT_DIR, "publik-app-token.txt"));
+// them from next to the bundle, per the resolvers in publik.ts / prompts.ts.
+fs.copyFileSync(TOKEN_FILE, path.join(OUT_DIR, "publik-app-token.txt"));
 fs.cpSync(path.join(REPO_ROOT, "prompts"), path.join(OUT_DIR, "prompts"), { recursive: true });
 
 // Copy the built frontend so this one server can serve it directly — the
 // desktop build has no separate Vite dev server. Run `npm run build -w web`
 // first; resolveWebDistDir() in app.ts looks for it right here.
 const webDist = path.join(REPO_ROOT, "web", "dist");
-if (!fs.existsSync(path.join(webDist, "index.html"))) {
+if (!["index.html", "gate.html"].every((page) => fs.existsSync(path.join(webDist, page)))) {
   throw new Error(`web/dist not found — run "npm run build -w web" before bundling the desktop server.`);
 }
 fs.cpSync(webDist, path.join(OUT_DIR, "web"), { recursive: true });

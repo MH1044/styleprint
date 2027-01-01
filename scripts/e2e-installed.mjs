@@ -2,8 +2,9 @@
 // Runs the Playwright end-to-end flow against an installed desktop copy: the
 // server bundle and Node.js runtime from the install location, in mock mode
 // with a throwaway data folder, outside this repo so nothing can resolve from
-// the repo's own node_modules. Used by the release workflow on every
-// installer; works locally too.
+// the repo's own node_modules. A stand-in for publik runs on this computer, and
+// the flow starts by signing in through the real gate. Used by the release
+// workflow on every installer; works locally too.
 //
 // Usage: node scripts/e2e-installed.mjs <bundled node binary> <server/index.mjs>
 
@@ -13,6 +14,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { startFakePublik, withoutPublik } from "./fake-publik.mjs";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const [nodeBinary, serverEntry] = process.argv.slice(2);
@@ -48,12 +50,14 @@ async function waitForHealth(url, child) {
 
 const port = await freePort();
 const url = `http://127.0.0.1:${port}`;
+const fake = await startFakePublik();
 const home = fs.mkdtempSync(path.join(os.tmpdir(), "styleprint-installed-e2e-"));
 
 const server = spawn(nodeBinary, [serverEntry], {
   cwd: os.tmpdir(),
   env: {
-    ...process.env,
+    ...withoutPublik(process.env),
+    PUBLIK_ORIGIN: fake.origin,
     PORT: String(port),
     STYLEPRINT_HOST: "127.0.0.1",
     STYLEPRINT_MOCK: "1",
@@ -69,7 +73,7 @@ try {
   code = await new Promise((resolve) => {
     const test = spawn("npx", ["playwright", "test"], {
       cwd: path.join(REPO_ROOT, "web"),
-      env: { ...process.env, STYLEPRINT_E2E_URL: url },
+      env: { ...process.env, STYLEPRINT_E2E_URL: url, STYLEPRINT_E2E_PUBLIK: fake.origin },
       stdio: "inherit",
       shell: process.platform === "win32",
     });
@@ -83,6 +87,7 @@ try {
   const exited = new Promise((resolve) => (server.exitCode !== null ? resolve() : server.once("exit", resolve)));
   server.kill();
   await exited;
+  await fake.close();
   try {
     fs.rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   } catch (e) {

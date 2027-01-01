@@ -1,5 +1,6 @@
 import type {
   DocNode,
+  PaymentDetails,
   Profile,
   Sample,
   VoiceDocument,
@@ -9,6 +10,7 @@ import type {
   VersionRecord,
   VersionSummary,
 } from "@styleprint/shared";
+import { noteFailure } from "../publik/BugButton.js";
 
 export interface LearningStatus {
   decisionsLogged: number;
@@ -26,14 +28,41 @@ export interface CardRefresh {
 
 const BASE = "/api";
 
+/** An AI call answered 402: App.tsx shows who was asked to pay, why, and what to do about it. */
+export interface PaymentNeeded extends PaymentDetails {
+  message: string;
+  topUpUrl: string | null;
+}
+export const PAYMENT_NEEDED = "styleprint:payment-needed";
+
 export class ApiError extends Error {
   status: number;
-  topUpUrl: string | null;
-  constructor(status: number, message: string, topUpUrl: string | null = null) {
+  constructor(status: number, message: string) {
     super(message);
     this.status = status;
-    this.topUpUrl = topUpUrl;
   }
+}
+
+/** The error a failed call throws. It is also noted for a bug report, as an address and a status. */
+async function failed(path: string, response: Response, fallback: string): Promise<ApiError> {
+  noteFailure(path, response.status);
+  const body = (await response.json().catch(() => null)) as {
+    error?: { type?: string; message?: string; top_up_url?: string | null } & Partial<PaymentDetails>;
+  } | null;
+  const error = body?.error;
+  const message = error?.message ?? fallback;
+  if (error?.type === "sign_in_required") window.location.replace("/gate.html");
+  if (response.status === 402) {
+    const detail: PaymentNeeded = {
+      message,
+      topUpUrl: error?.top_up_url ?? null,
+      source: error?.source ?? "publik",
+      why: error?.why ?? null,
+      features: error?.features ?? [],
+    };
+    window.dispatchEvent(new CustomEvent(PAYMENT_NEEDED, { detail }));
+  }
+  return new ApiError(response.status, message);
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -41,18 +70,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     ...init,
     headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
   });
-  if (!response.ok) {
-    let message = `request failed: ${response.status}`;
-    let topUpUrl: string | null = null;
-    try {
-      const body = await response.json();
-      message = body?.error?.message ?? message;
-      topUpUrl = body?.error?.top_up_url ?? null;
-    } catch {
-      // ignore unparsable error body
-    }
-    throw new ApiError(response.status, message, topUpUrl);
-  }
+  if (!response.ok) throw await failed(path, response, `request failed: ${response.status}`);
   if (response.status === 204) return undefined as T;
   return (await response.json()) as T;
 }
@@ -77,10 +95,7 @@ export const api = {
     form.append("file", file);
     form.append("tag", tag);
     const response = await fetch(`${BASE}/ingest/${profileId}/upload`, { method: "POST", body: form });
-    if (!response.ok) {
-      const body = await response.json().catch(() => ({}));
-      throw new ApiError(response.status, body?.error?.message ?? "upload failed");
-    }
+    if (!response.ok) throw await failed(`/ingest/${profileId}/upload`, response, "upload failed");
     return response.json();
   },
   pasteText: (profileId: string, title: string, text: string, tag: Tag) =>
@@ -152,16 +167,20 @@ export const api = {
 
   getWallet: () =>
     request<{
-      balanceMicros: number | null;
-      weeklyUsageMicros: number | null;
-      weeklyBudgetMicros: number | null;
-      resetAt: string | null;
-      source: string;
+      source: "mock" | "publik" | "own-key";
+      handle: string | null;
+      planLabel: string | null;
+      planPercentLeft: number | null;
+      creditPercentLeft: number | null;
     }>("/wallet"),
   getCredentialStatus: () =>
-    request<{ mock: boolean; hasCredentials: boolean; source: string }>("/wallet/credential-status"),
+    request<{ mock: boolean; hasCredentials: boolean; source: "mock" | "own-key" | "env" | "install-file" | "none"; hasOwnKey: boolean }>(
+      "/wallet/credential-status"
+    ),
   setOwnKey: (apiKey: string, baseUrl?: string) =>
     request("/wallet/own-key", { method: "POST", body: JSON.stringify({ apiKey, baseUrl }) }),
   clearOwnKey: () => request("/wallet/own-key", { method: "DELETE" }),
-  provisionInstallKey: () => request("/wallet/provision", { method: "POST" }),
+  choosePayer: (choice: "publik" | "own_key") => request("/wallet/choice", { method: "POST", body: JSON.stringify({ choice }) }),
+  /** Opens publik's plan page inside the app; answers once it has closed. */
+  getPlan: () => request<{ openUrl: string | null }>("/wallet/plan", { method: "POST" }),
 };

@@ -1,18 +1,15 @@
 import fs from "node:fs";
 import { credentialFilePath, ensureDirs } from "../env.js";
 
-export type ClaimState = "anonymous" | "claimed";
-
+/**
+ * ~/.styleprint/credential.json. It holds the user's own key. Versions up to
+ * 0.1.2 also kept the publik install key here; publik.ts carries that one over
+ * and nothing writes these fields any more.
+ */
 export interface CredentialFile {
-  /** Per-install key minted via POST /installs from the public app token. */
   installKey?: string;
-  /** Stable per-install identifier, reused across /installs calls (new on install_revoked). */
   installId?: string;
   installClaimUrl?: string | null;
-  installClaimState?: ClaimState;
-  installAddCreditUrl?: string | null;
-  installCostSentence?: string | null;
-  installBalanceMicros?: number | null;
   /** User's own OpenAI-compatible key, always available as an override. */
   userKey?: string;
   userBaseUrl?: string;

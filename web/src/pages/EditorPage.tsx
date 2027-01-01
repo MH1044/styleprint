@@ -419,7 +419,7 @@ export default function EditorPage({
       )}
 
       {exportOpen && (
-        <div className="fixed inset-0 flex items-center justify-center bg-black/30" data-testid="export-dialog">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30" data-testid="export-dialog">
           <div className="w-full max-w-md space-y-3 rounded-md bg-white p-6">
             <h3 className="text-lg font-semibold">Export</h3>
             <input

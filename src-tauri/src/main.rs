@@ -2,24 +2,31 @@
 // Node.js runtime the installer ships next to the app (a Tauri sidecar,
 // fetched at build time by scripts/fetch-node.mjs), shows a startup page
 // while it comes up, then points the window at it. No Rust reimplementation
-// of app logic — the server is the app.
+// of app logic — the server is the app. That includes the sign-in with publik:
+// the server decides when the app opens, and this shell only shows the publik
+// page the server asks for, in a window of its own.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use tauri::webview::DownloadEvent;
-use tauri::{AppHandle, Manager, RunEvent, Webview, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::webview::{DownloadEvent, NewWindowResponse, PageLoadEvent};
+use tauri::{AppHandle, Manager, RunEvent, Url, Webview, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 
 /// The app's usual port. Keeping it fixed keeps the window's origin, and with
 /// it the UI's saved settings, the same from one launch to the next.
 const PREFERRED_PORT: u16 = 47821;
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(60);
 const STDERR_TAIL_LINES: usize = 40;
+/// Starts a line that is a message between this shell and its server, in
+/// either direction (see server/src/shell.ts). Never printed: it can hold a
+/// sign-in link.
+const SHELL_MARK: &str = "@styleprint-shell ";
+const PUBLIK_WINDOW: &str = "publik";
 
 /// The running server, stopped when the app exits.
 struct ServerProcess(Mutex<Option<Child>>);
@@ -29,6 +36,22 @@ struct ServerInfo {
     port: u16,
     instance: String,
     stderr_tail: Arc<Mutex<VecDeque<String>>>,
+}
+
+/// This end of the server's stdin. The thread that reads the server's output
+/// holds it for as long as the server runs; once it is closed, the server exits.
+type ServerStdin = Arc<Mutex<ChildStdin>>;
+
+/// A publik page the server wants shown inside the app: the sign-in, or the plans.
+#[derive(serde::Deserialize)]
+struct PublikView {
+    id: u64,
+    url: String,
+}
+
+#[derive(serde::Deserialize)]
+struct ServerMessage {
+    show: PublikView,
 }
 
 impl ServerInfo {
@@ -137,10 +160,17 @@ fn instance_token() -> String {
 }
 
 /// Starts the server on the bundled runtime, listening on 127.0.0.1 only.
-/// Its stdin stays piped and open for as long as the returned `Child` lives;
-/// the server exits when that pipe closes (STYLEPRINT_EXIT_WITH_PARENT), so
-/// it can't outlive the app even if the app is force-quit.
-fn spawn_server(node: &Path, entry: &Path, port: u16, home: Option<&Path>) -> Result<(Child, ServerInfo), String> {
+/// Its stdin stays piped and open for as long as the app runs; the server
+/// exits when that pipe closes (STYLEPRINT_EXIT_WITH_PARENT), so it can't
+/// outlive the app even if the app is force-quit. `on_view` gets each publik
+/// page the server asks for.
+fn spawn_server(
+    node: &Path,
+    entry: &Path,
+    port: u16,
+    home: Option<&Path>,
+    on_view: impl Fn(PublikView, &ServerStdin) + Send + 'static,
+) -> Result<(Child, ServerInfo), String> {
     let instance = instance_token();
     let mut command = node_command(node);
     command
@@ -149,6 +179,7 @@ fn spawn_server(node: &Path, entry: &Path, port: u16, home: Option<&Path>) -> Re
         .env("STYLEPRINT_HOST", "127.0.0.1")
         .env("STYLEPRINT_INSTANCE", &instance)
         .env("STYLEPRINT_EXIT_WITH_PARENT", "1")
+        .env("STYLEPRINT_SHELL", "1")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -157,10 +188,18 @@ fn spawn_server(node: &Path, entry: &Path, port: u16, home: Option<&Path>) -> Re
     }
     let mut child = command.spawn().map_err(|e| format!("could not run {}: {e}", node.display()))?;
 
-    if let Some(stdout) = child.stdout.take() {
+    if let (Some(stdout), Some(stdin)) = (child.stdout.take(), child.stdin.take()) {
+        let stdin: ServerStdin = Arc::new(Mutex::new(stdin));
         std::thread::spawn(move || {
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                println!("[server] {line}");
+                match line.strip_prefix(SHELL_MARK) {
+                    Some(message) => {
+                        if let Ok(message) = serde_json::from_str::<ServerMessage>(message) {
+                            on_view(message.show, &stdin);
+                        }
+                    }
+                    None => println!("[server] {line}"),
+                }
             }
         });
     }
@@ -233,10 +272,72 @@ fn start_server(handle: &AppHandle) -> Result<ServerInfo, StartupError> {
     let entry = server_entry(&resource_dir).map_err(|e| StartupError::new("Styleprint's installation is incomplete.", e))?;
     let node = bundled_node().map_err(|e| StartupError::new("Styleprint's installation is incomplete.", e))?;
     let port = choose_port().map_err(|e| StartupError::new("Styleprint could not start its local server.", e))?;
-    let (child, info) = spawn_server(&node, &entry, port, None)
+    let app = handle.clone();
+    let on_view = move |view: PublikView, stdin: &ServerStdin| {
+        // Its own thread: it waits for the window to close, and the server's output must keep flowing.
+        let (app, stdin) = (app.clone(), Arc::clone(stdin));
+        std::thread::spawn(move || {
+            let result = show_publik_page(&app, &view);
+            let ended = serde_json::json!({ "ended": { "id": view.id, "result": result } });
+            let _ = writeln!(stdin.lock().unwrap(), "{SHELL_MARK}{ended}");
+        });
+    };
+    let (child, info) = spawn_server(&node, &entry, port, None, on_view)
         .map_err(|e| StartupError::new("Styleprint could not start its local server.", e))?;
     *handle.state::<ServerProcess>().0.lock().unwrap() = Some(child);
     Ok(info)
+}
+
+/// publik's sign-in or plans, in a window of its own over the main one: "done"
+/// once its /embed/done page has loaded, "closed" when the person closes it.
+/// The window keeps nothing (no cookies, no history) after it closes, opens no
+/// other window or program, and like the main window has no access to this
+/// shell: the app grants no capability to any window. Blocks until it ends, so
+/// never call it from the main thread. What it returns does not open the app;
+/// the server asks publik itself.
+fn show_publik_page(app: &AppHandle, view: &PublikView) -> &'static str {
+    if let Some(old) = app.get_webview_window(PUBLIK_WINDOW) {
+        let _ = old.destroy();
+        // Its label is free once the event loop has removed it.
+        for _ in 0..50 {
+            if app.get_webview_window(PUBLIK_WINDOW).is_none() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+    let (Some(main), Ok(url)) = (app.get_webview_window("main"), Url::parse(&view.url)) else { return "closed" };
+    let (ended, wait) = std::sync::mpsc::channel();
+    let done = ended.clone();
+    let window = WebviewWindowBuilder::new(app, PUBLIK_WINDOW, WebviewUrl::External(url))
+        .title("Styleprint: publik")
+        .inner_size(480.0, 720.0)
+        .center()
+        .incognito(true)
+        .on_new_window(|_, _| NewWindowResponse::Deny)
+        .on_navigation(|url| matches!(url.scheme(), "https" | "http" | "about" | "blob" | "data"))
+        .on_page_load(move |window, page| {
+            // After the page has loaded, so its own work (a payment's return) is over.
+            if matches!(page.event(), PageLoadEvent::Finished) && page.url().path().starts_with("/embed/done") {
+                let _ = done.send("done");
+                let _ = window.close();
+            }
+        })
+        .parent(&main)
+        .and_then(|builder| builder.build());
+    let window = match window {
+        Ok(window) => window,
+        Err(e) => {
+            eprintln!("could not open publik's page: {e}");
+            return "closed";
+        }
+    };
+    window.on_window_event(move |event| {
+        if let WindowEvent::Destroyed = event {
+            let _ = ended.send("closed");
+        }
+    });
+    wait.recv().unwrap_or("closed")
 }
 
 fn stop_server(handle: &AppHandle) {
@@ -279,15 +380,16 @@ fn handle_download(saved_to: &Mutex<HashMap<String, PathBuf>>, webview: &Webview
 }
 
 fn main() {
-    // Builder check for the publik API wiring: `PUBLIK_SELF_TEST=1 styleprint.exe`
-    // runs the bundled server's own self-test and exits, no window. See
+    // Builder check: `PUBLIK_SELF_TEST=1 styleprint.exe` runs the bundled
+    // server's own self-test and exits, no window. See
     // https://publikhq.com/skills/setup.md step 6 — this proves the real,
-    // built release artifact calls publik, not a dev server or a script.
+    // built release artifact reaches publik, not a dev server or a script.
     if std::env::var_os("PUBLIK_SELF_TEST").is_some() {
         std::process::exit(run_self_test());
     }
     // Release check for an installed copy, run in CI against every installer:
-    // `STYLEPRINT_SMOKE_TEST=1 styleprint.exe`. No publik call, no window.
+    // `node scripts/check-installed.mjs styleprint.exe`, which sets
+    // STYLEPRINT_SMOKE_TEST=1 and runs a stand-in for publik. No window.
     if std::env::var_os("STYLEPRINT_SMOKE_TEST").is_some() {
         std::process::exit(run_smoke_test());
     }
@@ -347,23 +449,57 @@ fn resource_dir_without_window() -> Result<PathBuf, String> {
     app.path().resource_dir().map_err(|e| format!("could not resolve the resource directory: {e}"))
 }
 
-/// Runs the bundled server with PUBLIK_SELF_TEST=1 and relays its exit code.
+/// Runs the bundled server with PUBLIK_SELF_TEST=1, passes its one line on,
+/// and relays its exit code.
 fn run_self_test() -> i32 {
-    let paths = resource_dir_without_window().and_then(|dir| Ok((bundled_node()?, server_entry(&dir)?)));
-    let (node, entry) = match paths {
-        Ok(paths) => paths,
-        Err(e) => {
-            eprintln!("publik self-test: failed: {e}");
-            return 1;
+    let output = resource_dir_without_window()
+        .and_then(|dir| Ok((bundled_node()?, server_entry(&dir)?)))
+        .and_then(|(node, entry)| {
+            node_command(&node)
+                .arg(strip_verbatim_prefix(&entry))
+                .env("PUBLIK_SELF_TEST", "1")
+                .stdin(Stdio::null())
+                .output()
+                .map_err(|e| format!("could not run {}: {e}", node.display()))
+        });
+    let (line, code) = match output {
+        Ok(output) => {
+            let line = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            if line.is_empty() {
+                let reason = String::from_utf8_lossy(&output.stderr).trim().to_string();
+                (format!("publik self-test: failed: the server said nothing. {reason}"), 1)
+            } else {
+                (line, output.status.code().unwrap_or(1))
+            }
         }
+        Err(e) => (format!("publik self-test: failed: {e}"), 1),
     };
-    match node_command(&node).arg(strip_verbatim_prefix(&entry)).env("PUBLIK_SELF_TEST", "1").status() {
-        Ok(status) => status.code().unwrap_or(1),
-        Err(e) => {
-            eprintln!("publik self-test: failed: could not run {}: {e}", node.display());
-            1
+    print_to_caller(&line);
+    code
+}
+
+/// Prints a line on stdout. A Windows GUI program started by name from
+/// PowerShell or cmd gets no stdout at all, so there the line goes to the
+/// console it was started from.
+fn print_to_caller(line: &str) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn AttachConsole(process_id: u32) -> i32;
+        }
+        const ATTACH_PARENT_PROCESS: u32 = u32::MAX;
+        if std::io::stdout().as_raw_handle().is_null() {
+            // SAFETY: a plain call with no pointers; it fails harmlessly when the caller has no console.
+            unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
+            if let Ok(mut console) = std::fs::OpenOptions::new().write(true).open("CONOUT$") {
+                let _ = writeln!(console, "{line}");
+                return;
+            }
         }
     }
+    println!("{line}");
 }
 
 fn run_smoke_test() -> i32 {
@@ -381,9 +517,16 @@ fn run_smoke_test() -> i32 {
 
 /// Starts the bundled server on the bundled runtime exactly as a launch would,
 /// but on a free port and a throwaway data folder, then checks that it
-/// answers, can open its SQLite database (the one native module), and serves
-/// the UI.
+/// answers, holds everything back until publik says the computer is signed in,
+/// then opens, can open its SQLite database (the one native module), and
+/// serves the UI. It has to run against a stand-in for publik on this computer
+/// whose wallet is signed in (scripts/check-installed.mjs starts one): the
+/// gate is the real one, and a check must never sign a computer up for real.
 fn smoke_test() -> Result<String, String> {
+    let publik = std::env::var("PUBLIK_ORIGIN").unwrap_or_default();
+    if !publik.starts_with("http://127.0.0.1:") {
+        return Err("run it with `node scripts/check-installed.mjs <this program>`, which starts a stand-in for publik".into());
+    }
     let resource_dir = resource_dir_without_window()?;
     let node = bundled_node()?;
     let entry = server_entry(&resource_dir)?;
@@ -400,7 +543,7 @@ fn smoke_test() -> Result<String, String> {
 
     let home = std::env::temp_dir().join(format!("styleprint-smoke-{}", std::process::id()));
     let port = free_port()?;
-    let (child, info) = spawn_server(&node, &entry, port, Some(&home))?;
+    let (child, info) = spawn_server(&node, &entry, port, Some(&home), |_, _| {})?;
     let child = Mutex::new(Some(child));
 
     let expect = |path: &str, what: &str, ok: &dyn Fn(&str) -> bool| -> Result<(), String> {
@@ -413,10 +556,36 @@ fn smoke_test() -> Result<String, String> {
             Err(e) => Err(format!("{what}: GET {path} failed: {e}")),
         }
     };
+    let locked = || match http_get(port, "/api/profiles") {
+        Ok((403, body)) if body.contains("sign_in_required") => match http_get(port, "/") {
+            Ok((200, body)) if body.contains("/assets/gate-") => {
+                println!("smoke test: locked before the sign-in ok");
+                Ok(())
+            }
+            other => Err(format!("before the sign-in, GET / did not serve the gate: {other:?}")),
+        },
+        other => Err(format!("before the sign-in, GET /api/profiles was not refused: {other:?}")),
+    };
+    let opens = || {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            let last = http_get(port, "/api/gate");
+            if matches!(&last, Ok((200, body)) if body.contains("\"open\":true")) {
+                println!("smoke test: opens once signed in ok");
+                return Ok(());
+            }
+            if Instant::now() > deadline {
+                return Err(format!("the app did not open after the sign-in: {last:?}"));
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    };
     let result = wait_until_ready(&child, &info)
         .map_err(|e| format!("{}\n{}", e.message, e.details))
+        .and_then(|()| locked())
+        .and_then(|()| opens())
         .and_then(|()| expect("/api/profiles", "database", &|body| body.trim_start().starts_with('[')))
-        .and_then(|()| expect("/", "web UI", &|body| body.contains("<div id=\"root\">")));
+        .and_then(|()| expect("/", "web UI", &|body| body.contains("/assets/index-") && !body.contains("/assets/gate-")));
 
     if let Some(mut child) = child.lock().unwrap().take() {
         let _ = child.kill();

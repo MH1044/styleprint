@@ -1,11 +1,11 @@
 # Styleprint
 
 Styleprint takes your own past writing, builds a local style profile from it, and
-rewrites AI-generated drafts so they read in your voice. The AI calls run through
-[publik](https://publikhq.com/developers), a metered LLM gateway, so you pay cents per
-use instead of a subscription. Your writing never leaves your machine — only the
-paragraph being rewritten, a couple of neighbours, and a handful of retrieved examples
-go to the model per call.
+rewrites AI-generated drafts so they read in your voice. You sign in with
+[publik](https://publikhq.com) to use it, and the AI calls run through your publik
+account, or through a key of your own. Your samples, drafts and profiles are kept on your
+machine; the text an AI call needs is sent when you build a style profile or rewrite (see
+[Privacy](#privacy) for exactly what).
 
 See `SPEC.md` for the full product spec and `DECISIONS.md` for every build-time choice
 made where the spec was silent.
@@ -31,6 +31,24 @@ the first time you open it macOS warns that it can't check it. To open it anyway
 
 Or, in Terminal: `xattr -cr /Applications/Styleprint.app`. Either way, you only need to
 do this once.
+
+## Signing in
+
+Styleprint opens with **Sign in with publik**. The sign-in is a window of the app; no
+browser opens. Until it is done the app shows nothing else.
+
+- **It needs a connection each time the app starts.** At every start Styleprint asks
+  publik whether this computer is signed in. If publik can't be reached, the app says so
+  and offers **Retry**; it does not open offline. Once it is open, it stays open: editing,
+  versions and exports work without a connection, and only the AI calls need one.
+- **Your key from 0.1.2 is kept.** If you already use Styleprint, its publik key and all
+  your data stay. You sign in once if that computer wasn't linked to an account before.
+- **You don't need a plan to open the app.** When an AI call needs credit, Styleprint
+  says why and offers **Get a plan** (also a window of the app) or **Use my own key**.
+
+The label at the top right shows who pays for AI calls and how much of your plan or credit
+is left; click it to change that. The bug button next to it, also on the sign-in page,
+opens **Report a Bug**.
 
 ## Writing drafts
 
@@ -61,69 +79,58 @@ Node 22+ is required (`better-sqlite3`'s declared minimum, see DECISIONS.md #43)
 No native build step needed: `better-sqlite3` ships a prebuilt binary for your
 platform directly in the package (DECISIONS.md #44).
 
-### 2. Run in mock mode (no key, no network, no spend)
+### 2. Run in mock mode (no account, no key, no spend)
 
 ```
-STYLEPRINT_MOCK=1 npm run dev
+npm run dev:mock
 ```
 
 This starts the API on `http://localhost:3001` and the app on `http://localhost:5173`.
-Mock mode makes every AI call deterministic and local: you can create a profile, add
-writing samples, build a style card, paste a draft, run the full rewrite, resolve the
-review wizard, edit in the Tiptap editor, and export a `.docx`/`.pdf`/`.md` with zero
-cost and zero network calls.
+Mock mode makes every AI call deterministic and local, and a stand-in for publik on your
+computer (`scripts/fake-publik.mjs`) answers the sign-in, which is one click. You can
+create a profile, add writing samples, build a style card, paste a draft, run the full
+rewrite, resolve the review wizard, edit in the Tiptap editor, and export a
+`.docx`/`.pdf`/`.md` with zero cost and without a call to publik.
 
-On Windows (PowerShell), set the variable first:
+Setting `STYLEPRINT_MOCK=1` by itself only replaces the AI calls: the app still opens with
+the real sign-in.
+
+### 3. Run for real
 
 ```
-$env:STYLEPRINT_MOCK = "1"
 npm run dev
 ```
 
-### 3. Run for real: bring your own key
+Open `http://localhost:5173` and sign in with publik. In a browser there is no app window,
+so publik's page shows in a frame over Styleprint's.
 
-Any OpenAI-compatible endpoint works — publik itself, or a local server like Ollama or
-LM Studio. In the app, the "No publik key yet" banner on first run lets you paste a key
-and (optionally) a base URL; it's saved to `~/.styleprint/credential.json` (mode `0600`)
-and never leaves your machine except as the `Authorization` header on each call.
+The app exchanges Styleprint's **public** publik app token (`publik-app-token.txt`, safe to
+commit: it only mints capped per-install keys and is not itself a usable credential) for a
+key of this computer at the first start, and signing in links that key to your account. It
+is kept in publik's own folder: `%LOCALAPPDATA%\publik\apps\styleprint.json` on Windows,
+`~/Library/Application Support/publik/apps/` on macOS, `~/.config/publik/apps/` on Linux.
 
-Without the UI, set the environment variable instead:
+### 4. Your own key
 
-```
-PUBLIK_API_KEY=pk_live_your_key npm run dev
-```
-
-### 4. Run for real: a free per-install publik key
-
-This is the path the app ships for people who don't want to paste a key by hand. A
-fresh install starts at $0.00; linking the install to a publik account gives $0.05 of
-free use once, with paid plans after that (see `SPEC.md`'s "publik API" section). The
-app ships Styleprint's **public** publik app token (`publik-app-token.txt`, safe to
-commit: it only mints capped per-install keys and is not itself a usable credential)
-and calls `POST /installs` to exchange it for one.
-
-1. Start the app without `STYLEPRINT_MOCK` set.
-2. Click "Set up free key" on the first-run banner, or call the same endpoint directly:
-   `curl -X POST http://localhost:3001/api/wallet/provision`.
-3. Approve the install in the page publik opens.
-4. The minted key is written to `~/.styleprint/credential.json` as `installKey` and used
-   automatically from then on.
-
-To check the wiring from a built app without the UI:
-`PUBLIK_SELF_TEST=1 "<path to the built styleprint binary>"` prints
-`publik self-test: ok styleprint <version> (install <id>)`.
+Click the label at the top right, then **Use my own key**, and paste a key and
+(optionally) a base URL. Any OpenAI-compatible service works, or a local server like Ollama
+or LM Studio, as long as it answers to the model names `publik-fast`, `publik-balanced` and
+`publik-smart`. The key is saved to `~/.styleprint/credential.json` (mode `0600`) and never
+leaves your machine except as the `Authorization` header on each call. With your own key,
+AI calls don't go through publik. Signing in is still needed to open the app.
 
 ### Credential order
 
 Every AI call resolves credentials in this order, enforced in
 `server/src/ai/client.ts` and never anywhere else:
 
-1. Your own key (`credential.json`'s `userKey`/`userBaseUrl`, settable from the app).
+1. Your own key, unless you chose your publik account.
 2. `PUBLIK_API_KEY` / `PUBLIK_API_BASE_URL` environment variables.
-3. The per-install key from step 4 above.
-4. None of the above → the app asks you to pick one of the two paths.
+3. This computer's publik key.
+4. None of the above (you chose your own key and removed it) → the app asks.
 
-`STYLEPRINT_MOCK=1` short-circuits all of this.
+`STYLEPRINT_MOCK=1` short-circuits all of this. None of it opens the app: only publik's
+answer that this computer (or the key in `PUBLIK_API_KEY`) is signed in does.
 
 ## Desktop app: building it yourself
 
@@ -153,10 +160,24 @@ macOS builds run on GitHub Actions (`.github/workflows/desktop-release.yml`), si
 one file), ad-hoc signed, for macOS 13.5 and later (the bundled Node.js minimum).
 Notarization needs a paid Apple Developer ID and is a follow-up (DECISIONS.md #42).
 
-To check an installed copy: `STYLEPRINT_SMOKE_TEST=1 "<installed styleprint binary>"`
-starts its bundled server on a throwaway data folder and checks that it answers, opens
-its database and serves the UI; `node scripts/e2e-installed.mjs <bundled node>
-<server/index.mjs>` runs the full end-to-end flow against it.
+To check a built or installed copy, each against a stand-in for publik on your computer, so
+no check signs anything up or reaches publikhq.com:
+
+- `node scripts/check-installed.mjs <styleprint binary>` runs the app's own
+  `STYLEPRINT_SMOKE_TEST` (it starts the bundled server on a throwaway data folder and
+  checks that everything is refused before the sign-in, and that the app then opens, opens
+  its database and serves the UI) and its `PUBLIK_SELF_TEST`.
+- `node scripts/e2e-installed.mjs <bundled node> <server/index.mjs>` runs the full
+  end-to-end flow against it, starting with the sign-in.
+- `node scripts/check-desktop-window.mjs <styleprint.exe>` (Windows) drives the real
+  window: signing in, reporting a bug, getting a plan, closing the app.
+
+`PUBLIK_SELF_TEST=1 "<styleprint binary>"` by itself asks the real publik, with this
+computer's real key, and prints `publik self-test: ok styleprint <version>` or
+`publik self-test: failed: <reason>`.
+
+The build stops if `publik-app-token.txt` is missing or doesn't hold an app token, since
+nobody could sign in to such a build.
 
 The app icon is drawn in `src-tauri/icons/icon-source.svg`; render it to a 1024×1024
 `icon-source.png` next to it and run `npm run desktop:icon` to regenerate every size.
@@ -170,12 +191,12 @@ The app icon is drawn in `src-tauri/icons/icon-source.svg`; render it to a 1024�
 
 The release workflow refuses a tag that doesn't match the app's own version. It builds
 both platforms, installs every installer on a clean runner, checks each installed copy
-with no system Node.js (both halves of the macOS app included), runs the end-to-end
-flow against it, and only then publishes a GitHub Release with the installers.
+with no system Node.js (both halves of the macOS app included) against a stand-in for
+publik, runs the end-to-end flow against it, and only then publishes a GitHub Release with the installers.
 
 ## Development
 
-- `npm run dev` — server + web together.
+- `npm run dev` — server + web together; `npm run dev:mock` in mock mode.
 - `npm run build` — type-checks every workspace and builds the web bundle.
 - `npm run check` — runs every gate from the build order (`PROGRESS.md` has the full
   list and real output).
@@ -186,11 +207,30 @@ flow against it, and only then publishes a GitHub Release with the installers.
 
 - Corpus, profiles, documents and decisions live only in `~/.styleprint/` (SQLite, mode
   `0600`).
-- Per rewrite call, only the paragraph, its two neighbours, the style card, and 6-8
-  retrieved snippets go to publik. The full corpus is never sent.
+- **What AI calls send.** Building a style profile sends the statistics of your writing and
+  up to 20 of your paragraphs, to write the style card, and every paragraph of your samples
+  once, to be able to find similar ones later. A rewrite sends the paragraph, its two
+  neighbours, the style card, and 6-8 retrieved snippets. These calls go to publik, which
+  passes them to the model provider; with your own key they go to the service you named
+  instead.
+- **What signing in sends.** At the first start: the app's name and version, your system
+  (Windows, macOS or Linux, and its chip), the computer's name, and a random install ID.
+  Your publik account is then linked to this computer. At every start the app asks publik
+  for the state of that account.
+- **Usage counting.** Once you are signed in, Styleprint tells publik that it was opened,
+  and every 30 minutes that it is still open: the app's name and version, your system, a
+  random ID shared by the publik apps on your computer, and this computer's publik key.
+  Nothing about your writing. To turn it off, set `DO_NOT_TRACK=1` or `PUBLIK_TELEMETRY=0`
+  in your environment before starting the app.
+- **Bug reports.** Nothing is sent until you press Send Report. A report holds what you
+  wrote, the screenshots and email address you chose to add, and the lines the page shows
+  under "Also sent": the app's version, your system, the window's size, the names of the
+  steps you had open, and failed calls as an address and a status. It also carries this
+  computer's publik key, if there is one, so publik knows whose report it is. It goes to
+  publik, which passes it to the people who build Styleprint. A screenshot shows whatever
+  is on it, your text included.
 - The desktop app's local server listens on `127.0.0.1` only, so nothing on your network
-  can reach your corpus or your publik balance.
-- No telemetry.
+  can reach your corpus, and it refuses calls from other websites open in your browser.
 - A `pk_` key never enters the repo. Only the public `pat_` app token does, on purpose.
 
 ## License

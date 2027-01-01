@@ -86,8 +86,9 @@ export default function IngestPage({ profileId, onReady }: { profileId: string; 
       <div>
         <h2 className="text-xl font-semibold">Add your writing</h2>
         <p className="mt-1 text-sm text-stone-500">
-          The corpus stays in <code>~/.styleprint/corpus/</code>. It is never uploaded in full — only short retrieved
-          snippets are sent to the model during a rewrite.
+          Your samples are kept in <code>~/.styleprint/</code> on this computer. Building a style profile sends their
+          paragraphs to the AI service once, to describe your voice and to find similar passages later; a rewrite sends a
+          few of them as examples.
         </p>
       </div>
 

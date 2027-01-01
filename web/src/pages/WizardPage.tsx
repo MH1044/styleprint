@@ -19,6 +19,7 @@ export default function WizardPage({
   const [editText, setEditText] = useState("");
   const [blendRatio, setBlendRatio] = useState(0.5);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [summary, setSummary] = useState<Awaited<ReturnType<typeof api.wizardSummary>> | null>(null);
   const [finishing, setFinishing] = useState(false);
 
@@ -51,6 +52,7 @@ export default function WizardPage({
     setSteerText("");
     setEditText(current?.final ?? current?.pass2 ?? "");
     setBlendRatio(0.5);
+    setError(null);
   }, [current?.id]);
 
   const advance = useCallback(async () => {
@@ -85,7 +87,15 @@ export default function WizardPage({
   const doRetry = useCallback(async () => {
     if (!current || busy) return;
     setBusy(true);
-    await api.retry(documentId, current.id, steerText);
+    setError(null);
+    try {
+      await api.retry(documentId, current.id, steerText);
+    } catch (e) {
+      // The steer stays, so the same try can be made again, for example after getting a plan.
+      setError(e instanceof Error ? e.message : "the retry failed");
+      setBusy(false);
+      return;
+    }
     await advance();
   }, [current, documentId, busy, steerText, advance]);
 
@@ -105,7 +115,7 @@ export default function WizardPage({
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
-      if (!current) return;
+      if (!current || document.querySelector("[aria-modal=true]")) return; // a dialog is open over the card
       if (mode === "idle") {
         if (e.key === "1") doKeep();
         else if (e.key === "2") doRevert();
@@ -236,6 +246,12 @@ export default function WizardPage({
             Try again
           </button>
         </div>
+      )}
+
+      {error && (
+        <p className="text-sm text-red-700" role="alert">
+          {error}
+        </p>
       )}
 
       {mode === "edit" && (

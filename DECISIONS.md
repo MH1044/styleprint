@@ -67,7 +67,8 @@ build plan needed a concrete choice.
     sheer dimension count, so a real rewrite that measurably changes rhythm and
     contractions barely moves the score. `styleVector`/`cosineSimilarity` stay
     exported as-is for anything that wants the flat comparison.
-17. **`GET /wallet` response field names are assumed** the same way the headers are:
+17. ~~**`GET /wallet` response field names are assumed**~~ **Superseded by #64 and #69.**
+    They were assumed the same way the headers are:
     `balance_micros`, `weekly_usage_micros`, `weekly_budget_micros`, `reset_at`. Only
     `getWallet` in `server/src/ai/client.ts` needs to change if the live shape differs.
 18. **The wizard's per-paragraph "voice match below 60" queue bucket is not
@@ -111,7 +112,8 @@ build plan needed a concrete choice.
     Its failure is folded into the same single retry as the local checks, rather than
     triggering a separate retry budget, matching "re-run once... or marked needs
     review" read as one combined check-and-retry step, not two independent ones.
-29. **The first-run card's "no credentials yet" check is a dedicated endpoint**
+29. ~~**The first-run card's "no credentials yet" check is a dedicated endpoint**~~ **Superseded by
+    #64:** there is no first-run card; the endpoint now says who pays. Originally:
     (`GET /wallet/credential-status`), not inferred from a failed wallet call. Mock
     mode always reports a usable mock wallet, so the card needs its own signal to stay
     hidden in mock mode while still showing up on a genuine first run with no key.
@@ -314,3 +316,55 @@ build plan needed a concrete choice.
 63. **The app icon is a fingerprint of pen-stroke ridges on a terracotta tile**, drawn as SVG
     (`src-tauri/icons/icon-source.svg`), the same accent as the startup page; it is also the web
     favicon.
+
+## Sign in with publik, usage counting and bug reports (0.1.3)
+
+64. **The app opens with Sign in with publik**, as publik requires of every app it lists.
+    `server/src/ai/publik.ts` is publik's reference module, adapted; it replaces the older copy of
+    it in `client.ts`, and the "free key, no account" first-run card is gone.
+65. **The gate is enforced by the server.** Until publik's wallet says "claimed", every API route but
+    the gate's own and the bug report answers `403 sign_in_required`, every address serves the gate's
+    page, and the app's own script is refused. The gate is a second, separate page of the web build
+    (`web/gate.html`), and the files it may load are read from that page itself, so a new file is
+    refused by default. What a page says only presses a button or closes a view; only the server's
+    own reading of `GET /wallet` opens the app. Mock mode doesn't open it either.
+66. **Every start needs publik to answer, and there is no offline grace period**, because publik's
+    module has none. Once open, the app stays open. The README says so.
+67. **On the desktop the sign-in is a child window, not a frame in the page.** It is a top-level page,
+    so publik's cookies and its sign-in providers work as on the web; it forgets everything when it
+    closes; and the app's page needs no third-party script or frame, so its Content-Security-Policy
+    allows only its own server. The server asks the shell for the window over their private
+    stdin/stdout pipe, so no window of the app needs any Tauri capability. Run from source there is
+    no window to open, so the page uses publik's `embed.js`, and only then does the policy name
+    publik.
+68. **The install key moved to publik's folder**, where its module keeps it. The key of an older
+    version is copied there once and the old file is left alone, so nobody has to start again and
+    going back to 0.1.2 still works. Somebody with their own key saved keeps using it. An old key
+    that publik refuses leaves an empty file, so it is not copied a second time.
+69. **Who pays is a stored choice**: the publik account or the user's own key, changed from the header.
+    With "own key" chosen and none saved the app asks, rather than spending on publik. What is left
+    is shown as a share, as publik asks, not as dollars; the charge of a rewrite is still shown.
+70. **A 402 reaches the user as a 402.** The routes used to turn it into a 502, so the "top up" link
+    could never show. One dialog now handles it for every screen, with publik's reason for the credit
+    when it sends one, and Get a plan opens publik's page inside the app. A failed "try again" in the
+    wizard no longer leaves its buttons disabled.
+71. **Tests and release checks sign in to a stand-in**, `scripts/fake-publik.mjs`, through the real
+    gate. `PUBLIK_ORIGIN` is honoured only for an address on the same computer, and then the key is
+    kept in the app's data folder instead of publik's, so a check can't read or replace a real one.
+    There is no switch that skips the gate. `STYLEPRINT_SMOKE_TEST` refuses to run without the
+    stand-in rather than sign a machine up.
+72. **The self-test line is printed by the shell, not inherited from the server.** A Windows GUI
+    program started from PowerShell or cmd has no stdout; the shell attaches to the console it was
+    started from and writes the line there. Redirected or piped, it goes to stdout as usual.
+73. **The bug report page is publik's module** (`web/src/publik/publik-report.js`) with its promise to
+    answer within a day replaced by "We may reply", since nobody has made that promise. System error
+    texts are off, because they could quote a draft; a failed call is noted by its address, without
+    IDs, and its status. Reports go through the local server, which adds the key, so no page sees it.
+    The entry in the app icon's menu and the one-time introduction that publik also describes are
+    left out.
+74. **The API answers only the app's own pages.** It allowed every origin, so any website open in a
+    browser on the same computer could read the corpus while the app ran. Calls the browser marks as
+    coming from another site are refused, and the `cors` package is gone.
+75. **The README's privacy text names everything that is sent.** It said only a rewritten paragraph and
+    a few snippets ever left the machine, but building a profile also sends up to 20 paragraphs for
+    the style card and every paragraph once for embeddings.

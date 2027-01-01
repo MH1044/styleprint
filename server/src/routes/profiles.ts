@@ -7,6 +7,7 @@ import { generateStyleCard } from "../pipeline/styleCard.js";
 import { indexProfileEmbeddings } from "../embeddings/index.js";
 import { splitIntoParagraphs } from "../ingest/split.js";
 import { MIN_SAMPLE_WORDS } from "../ingest/analyze.js";
+import { sendAiError } from "./gate.js";
 
 export const profilesRouter = Router();
 
@@ -82,6 +83,6 @@ profilesRouter.post("/:id/build-style", async (req, res) => {
     const indexResult = await indexProfileEmbeddings(db, profile.id);
     res.json({ styleJson, styleCard, embeddings: indexResult });
   } catch (err) {
-    res.status(502).json({ error: { message: err instanceof Error ? err.message : "style card generation failed" } });
+    sendAiError(res, err, "style card generation failed");
   }
 });

@@ -83,20 +83,12 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
+          # Starts a stand-in for publik on this runner, then the installed app
+          # with no system Node.js on PATH: the sign-in gate, the data, the UI
+          # and the self-test line. Nothing reaches publikhq.com.
           function Test-Installed([string]$exe) {
-            # System Node.js off PATH, so only the bundled runtime can work.
-            $savedPath = $env:PATH
-            $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
-            $env:STYLEPRINT_SMOKE_TEST = '1'
-            try {
-              $p = Start-Process $exe -Wait -PassThru -NoNewWindow `
-                -RedirectStandardOutput "$env:RUNNER_TEMP\smoke-out.txt" -RedirectStandardError "$env:RUNNER_TEMP\smoke-err.txt"
-            } finally {
-              $env:PATH = $savedPath
-              Remove-Item Env:STYLEPRINT_SMOKE_TEST
-            }
-            Get-Content "$env:RUNNER_TEMP\smoke-out.txt", "$env:RUNNER_TEMP\smoke-err.txt"
-            if ($p.ExitCode -ne 0) { throw "smoke test failed for $exe (exit $($p.ExitCode))" }
+            node scripts/check-installed.mjs $exe
+            if ($LASTEXITCODE -ne 0) { throw "the check of $exe failed" }
           }
 
           $nsis = Get-ChildItem src-tauri/target -Recurse -Filter '*-setup.exe' | Where-Object FullName -like '*\bundle\nsis\*' | Select-Object -First 1
@@ -139,12 +131,12 @@ jobs:
           codesign -dv "$app" 2>&1 | grep -E '^(Identifier|Signature|Format)'
           lipo -info "$app/Contents/MacOS/styleprint" "$app/Contents/MacOS/node"
 
-          # System Node.js off PATH, so only the bundled runtime can work.
-          smoke() { env -i HOME="$HOME" TMPDIR="${TMPDIR:-/tmp}" PATH=/usr/bin:/bin STYLEPRINT_SMOKE_TEST=1 "$@"; }
-          smoke "$app/Contents/MacOS/styleprint"
+          # Starts a stand-in for publik on this runner, then the app with no
+          # system Node.js on PATH. Nothing reaches publikhq.com.
+          node scripts/check-installed.mjs "$app/Contents/MacOS/styleprint"
           if arch -x86_64 /usr/bin/true 2>/dev/null; then
             echo "Intel (x86_64) half, under Rosetta 2:"
-            smoke arch -x86_64 "$app/Contents/MacOS/styleprint"
+            node scripts/check-installed.mjs arch -x86_64 "$app/Contents/MacOS/styleprint"
           else
             echo "::warning::Rosetta 2 is not available on this runner, so the Intel half of the universal app was not run."
           fi

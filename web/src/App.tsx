@@ -5,7 +5,9 @@ import RewritePage from "./pages/RewritePage.js";
 import WizardPage from "./pages/WizardPage.js";
 import EditorPage from "./pages/EditorPage.js";
 import WalletBadge from "./components/WalletBadge.js";
-import FirstRunCard from "./components/FirstRunCard.js";
+import AccountDialog from "./components/AccountDialog.js";
+import BugButton from "./publik/BugButton.js";
+import { api, PAYMENT_NEEDED, type PaymentNeeded } from "./api/client.js";
 
 export type View = "profiles" | "ingest" | "rewrite" | "wizard" | "editor";
 
@@ -40,6 +42,20 @@ export default function App() {
   const [documentId, setDocumentId] = useState<string | null>(() => readStorage("styleprint.documentId"));
   const [editorNotice, setEditorNotice] = useState<string | null>(null);
 
+  // Who pays for AI calls: opened from the header, by a call that needs paying for, or when no key is set.
+  const [account, setAccount] = useState<{ payment: PaymentNeeded | null } | null>(null);
+  const [accountVersion, setAccountVersion] = useState(0);
+
+  useEffect(() => {
+    const onPayment = (e: Event) => setAccount({ payment: (e as CustomEvent<PaymentNeeded>).detail });
+    window.addEventListener(PAYMENT_NEEDED, onPayment);
+    api
+      .getCredentialStatus()
+      .then((status) => !status.hasCredentials && setAccount({ payment: null }))
+      .catch(() => {});
+    return () => window.removeEventListener(PAYMENT_NEEDED, onPayment);
+  }, []);
+
   useEffect(() => writeStorage("styleprint.profileId", profileId), [profileId]);
   useEffect(() => writeStorage("styleprint.documentId", documentId), [documentId]);
 
@@ -67,8 +83,8 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-stone-50 text-stone-900">
-      <header className="border-b border-stone-200 bg-white">
-        <div className="mx-auto flex max-w-4xl items-center justify-between px-6 py-4">
+      <header className="sticky top-0 z-30 flex items-center border-b border-stone-200 bg-white pr-4">
+        <div className="mx-auto flex min-w-0 max-w-4xl flex-1 items-center justify-between gap-2 px-6 py-4">
           <h1 className="text-lg font-semibold tracking-tight">Styleprint</h1>
           <nav className="flex items-center gap-1 text-sm">
             {STEPS.map((step, i) => (
@@ -87,11 +103,20 @@ export default function App() {
               </button>
             ))}
           </nav>
-          <WalletBadge />
+          <WalletBadge key={accountVersion} onOpen={() => setAccount({ payment: null })} />
         </div>
+        <BugButton page={view} />
       </header>
 
-      <FirstRunCard />
+      {account && (
+        <AccountDialog
+          payment={account.payment}
+          onClose={() => {
+            setAccount(null);
+            setAccountVersion((v) => v + 1);
+          }}
+        />
+      )}
 
       <main className="mx-auto max-w-4xl px-6 py-8">
         {view === "profiles" && <ProfilesPage onSelect={selectProfile} />}

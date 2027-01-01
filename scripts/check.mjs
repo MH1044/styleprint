@@ -15,7 +15,8 @@ function run(cmd) {
 async function healthCheck() {
   const child = spawn("npm run dev", {
     shell: true,
-    env: { ...process.env, STYLEPRINT_MOCK: "1" },
+    // An address nobody answers on: this step only asks /health, and must never reach publik.
+    env: { ...process.env, STYLEPRINT_MOCK: "1", PUBLIK_ORIGIN: "http://127.0.0.1:9" },
     stdio: "ignore",
   });
 
@@ -62,7 +63,7 @@ const steps = [
   { name: "7: style card and pipeline", cmd: "npm run test:pipeline" },
   { name: "8: frontend (build + e2e)", cmd: "npm run build && npm run test:e2e" },
   { name: "9: export", cmd: "npm run test:export" },
-  { name: "10: publik wiring", cmd: "npm run test:publik" },
+  { name: "10: publik sign-in, counting and reports", cmd: "npm run test:publik" },
 ];
 
 for (const step of steps) {

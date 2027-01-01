@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { PipelineRunResult } from "@styleprint/shared";
-import { api, ApiError } from "../api/client.js";
+import { api } from "../api/client.js";
 
 function formatMicros(micros: number): string {
   return `$${(micros / 1_000_000).toFixed(3)}`;
@@ -20,7 +20,6 @@ export default function RewritePage({
   const [highFidelity, setHighFidelity] = useState(false);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [topUpUrl, setTopUpUrl] = useState<string | null>(null);
   const [result, setResult] = useState<PipelineRunResult | null>(null);
 
   async function runRewrite(e: React.FormEvent) {
@@ -28,7 +27,6 @@ export default function RewritePage({
     if (!draft.trim()) return;
     setRunning(true);
     setError(null);
-    setTopUpUrl(null);
     setResult(null);
     try {
       const document = await api.createDocument(profileId, title || "Untitled document", draft);
@@ -36,12 +34,7 @@ export default function RewritePage({
       const pipelineResult = await api.rewriteDocument(document.id, highFidelity);
       setResult(pipelineResult);
     } catch (e) {
-      if (e instanceof ApiError && e.status === 402) {
-        setError(e.message);
-        setTopUpUrl(e.topUpUrl);
-      } else {
-        setError(e instanceof Error ? e.message : "rewrite failed");
-      }
+      setError(e instanceof Error ? e.message : "rewrite failed");
     } finally {
       setRunning(false);
     }
@@ -94,11 +87,6 @@ export default function RewritePage({
       {error && (
         <div className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-700">
           <p>{error}</p>
-          {topUpUrl && (
-            <a href={topUpUrl} target="_blank" rel="noreferrer" className="underline">
-              Top up balance
-            </a>
-          )}
         </div>
       )}
 
